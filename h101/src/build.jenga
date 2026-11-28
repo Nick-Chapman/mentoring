@@ -21,6 +21,7 @@ default-extensions:
   echo GADTs >> $@
   echo NondecreasingIndentation >> $@
   echo BlockArguments >> $@
+  echo MultiWayIf >> $@
 
 packages:
   echo bytestring >> $@
