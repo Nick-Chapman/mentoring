@@ -26,6 +26,7 @@ import qualified Dft
 import qualified Poor
 import qualified Poor2
 import qualified Fun6
+import qualified Anf
 
 main :: IO ()
 main = do
@@ -54,5 +55,6 @@ main = do
   let _ = Dft.main
   let _ = Poor.main
   let _ = Poor2.main
-  Fun6.main
+  let _ = Fun6.main
+  Anf.main
   pure ()

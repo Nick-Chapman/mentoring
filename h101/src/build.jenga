@@ -20,6 +20,7 @@ default-extensions:
   echo DuplicateRecordFields >> $@
   echo GADTs >> $@
   echo NondecreasingIndentation >> $@
+  echo BlockArguments >> $@
 
 packages:
   echo bytestring >> $@
