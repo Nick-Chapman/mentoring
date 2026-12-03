@@ -27,6 +27,7 @@ import qualified Poor
 import qualified Poor2
 import qualified Fun6
 import qualified Anf
+import qualified CompilingPatterns
 
 main :: IO ()
 main = do
@@ -56,5 +57,6 @@ main = do
   let _ = Poor.main
   let _ = Poor2.main
   let _ = Fun6.main
-  Anf.main
+  let _ = Anf.main
+  CompilingPatterns.main
   pure ()
