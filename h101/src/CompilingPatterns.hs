@@ -13,111 +13,188 @@ main = do
   putStrLn (prettyE example <> "\n")
   anf <- runM (convertStart example)
   putStrLn "[ANF]"
-  putStr (unlines (prettyA anf))
+  putStr (unlines (prettyAnf anf))
+
+explode :: Bool
+explode = False
 
 example :: Exp
 example =
-  ECases (ENum 1)
-  [ (PCon2 "C1" (PVar "a") (PCon2 "C2" (PVar "b") (PVar "c")) ,EOp3 (EVar "a") (EVar "b") (EVar "c"))
-  , (PCon2 "C3" (PCon2 "C4" (PVar "z") (PVar "a")) (PCon2 "C5" (PVar "b") (PVar "c")) ,EOp3 (EVar "a") (EVar "b") (EVar "c"))
+  ELam "a" $ ECases (ea)
+--  [ (this a (that b c), rhs "case1" [ea,eb,ec])
+--  , (that (this z a) (this b c), rhs "case2" [ea,eb,ec])
+--  , (p1, rhs "case-num-1" [])
+--  [ (this (k 1) ("b" `as` k 2), rhs "case-12" [ea,eb])
+--  [ (this (k 1) ("b" `as` c), rhs "case-12" [ea,eb,ec])
+--  , (this ("b" `as` k 3) (k 4), rhs "case-34" [ea,eb])
+--  [ "b" `as` ("c" `as` d) --> rhs "catch" [ea,eb,ec,ed]
+--  , ("b" `as` this (k 1) ("c" `as` k 2), rhs "case-12" [ea,eb,ec])
+
+--  [ (that a b, comp ea eb) ?--> rhs "that-AA" [ea,eb]
+--  , this (k 1) a --> rhs "this-1?" [ea]
+--  , a --> ea
+--  , that a (k 2) --> rhs "that-?2" [ea]
+
+--  [ this (k 1) (k 2) --> rhs "this-12" []
+--  , k 3 --> rhs "just-3" []
+
+  [ this (k 1) (k 2) --> rhs "this-12" []
+  , this (k 3) (k 4) --> rhs "this-34" []
   ]
+  where
+    comp a b = EOp [ETxt "eq",a,b]
+    (-->) p e = (p,Nothing,e)
+    (?-->) (p,g) e = (p,Just g,e)
+    op1 e = EOp [ETxt "op1", e]
+    p1 = PNum 1
+    p2 = PNum 2
+    p3 = PNum 3
+    k = PNum
+    rhs txt args = EOp (ETxt txt : args)
+    this x y = PCon "This" [x,y]
+    that x y = PCon "That" [x,y]
+    txt `as` sub = PVar txt (Just sub)
+    a = var "a"
+    b = var "b"
+    c = var "c"
+    d = var "d"
+    z = var "z"
+    var x = PVar x Nothing
+    ea = EVar "a"
+    eb = EVar "b"
+    ec = EVar "c"
+    ed = EVar "d"
+    _hold = (z,p1,p2,p3,op1,that,a,b,c,d,ea,eb,ec,ed,(as),this,rhs,k,(?-->),comp)
 
 ----------------------------------------------------------------------
 -- source language
 
 data Exp
   = ENum Int
-  | EOp1 Exp
-  | EOp2 Exp Exp
-  | EOp3 Exp Exp Exp
+  | ETxt String
+  | EOp [Exp]
   | ELet Name Exp Exp
   | EVar Name
+  | ELam Name Exp
   | ECases Exp [Arm]
 
-type Arm = (Pat,Exp) -- TODO guards
+type Arm = (Pat,Maybe Exp,Exp)
 type Name = String
 type Con = String
 
-data Pat -- TODO: as-patterns, PNum
-  = PVar Name
-  | PCon2 Con Pat Pat
+data Pat
+  = PVar Name (Maybe Pat)
+  | PNum Int
+  | PCon Con [Pat]
 
 ----------------------------------------------------------------------
 -- target language
 
 data Anf
-  = AReturn Unique
+  = AReturn Base
+  | ALam Unique Anf
   | ALet Unique Base Anf
-  | ACases Unique [ARule] Anf
+  | ACases Atom [ARule]
   | AFail
+
+aIf :: Atom -> (Anf,Anf) -> Anf
+aIf i (t,e) = ACases i [(apTrue,t),(apFalse,e)]
+  where
+    apTrue = APCon "True" []
+    apFalse = APCon "False" []
+
+data Atom
+  = AVar Unique
+  | ATxt String
+
+data Base
+  = BNum Int
+  | BOp [Atom]
+  | BAlias Atom
 
 type ARule = (APat,Anf) -- Anf version of an Arm
 
 data APat
-  = APVar Unique
-  | APCon2 Con Unique Unique
-
-data Base
-  = BNum Int
-  | BOp1 Unique
-  | BOp2 Unique Unique
-  | BOp3 Unique Unique Unique
+  = APAtom Atom
+  | APWild
+  | APNum Int -- if we make Num an atom, then we wont need this
+  | APCon Con [Atom]
 
 newtype Unique = Unique Int
 
 ----------------------------------------------------------------------
--- pretty
+-- pretty (Source)
 
 prettyE :: Exp -> String
 prettyE = \case
   EVar x -> x
   ENum n -> show n
-  EOp1 e1 -> printf "op1( %s )" (prettyE e1)
-  EOp2 e1 e2 -> printf "op2( %s, %s )" (prettyE e1) (prettyE e2)
-  EOp3 e1 e2 e3 -> printf "op3( %s, %s, %s )" (prettyE e1) (prettyE e2) (prettyE e3)
+  ETxt t -> show t
+  EOp es -> printf "op( %s )" (intercalate ", " $ map prettyE es)
   ELet x rhs body -> printf "let %s = %s in %s" x (prettyE rhs) (prettyE body)
+  ELam x body -> printf "\\%s -> %s" x (prettyE body)
   ECases scrut arms ->
     printf "(case %s of %s)"
     (prettyE scrut)
     (intercalate ";" (map prettyArm arms))
 
 prettyArm :: Arm -> String
-prettyArm (pat,rhs) = printf "%s -> %s" (prettyP pat) (prettyE rhs)
+prettyArm = \case
+  (pat,Nothing,rhs) ->
+    printf "%s -> %s" (prettyP pat) (prettyE rhs)
+  (pat,Just guard,rhs) ->
+    printf "%s | %s -> %s" (prettyP pat) (prettyE guard) (prettyE rhs)
 
 prettyP :: Pat -> String
 prettyP = \case
-  PVar x -> x
-  PCon2 con p1 p2 -> printf "%s( %s, %s )" con (prettyP p1) (prettyP p2)
+  PVar x Nothing -> x
+  PVar x (Just sub) -> printf "%s as(%s)" x (prettyP sub)
+  PNum n -> show n
+  PCon con [] -> con
+  PCon con ps -> printf "%s( %s )" con (intercalate ", " $ map prettyP ps)
 
-prettyA :: Anf -> [String]
-prettyA = \case
-  AReturn u -> [prettyU u]
-  ALet u rhs body -> printf "let %s = %s" (prettyU u) (prettyB rhs) : prettyA body
-  ACases scrut rules def ->
-    [printf "case %s of" (prettyU scrut)]
-    ++ tab (concat [prettyRule rule | rule <- rules]
-            ++ [printf "_ ->"] ++ tab (prettyA def))
+----------------------------------------------------------------------
+-- pretty (Target)
+
+prettyAnf :: Anf -> [String]
+prettyAnf = \case
+  AReturn base -> [prettyBase base]
+  ALam u body ->
+    [printf "\\%s ->" (prettyU u)]
+    ++ tab (prettyAnf body)
+  ALet u rhs body ->
+    [printf "let %s = %s" (prettyU u) (prettyBase rhs)]
+    ++ prettyAnf body
+  ACases scrut rules ->
+    [printf "case %s of" (prettyAtom scrut)]
+    ++ tab (concat [prettyRule rule | rule <- rules])
   AFail -> ["FAIL"]
+
+prettyBase :: Base -> String
+prettyBase = \case
+  BNum n -> show n
+  BOp atoms -> printf "op( %s )" (intercalate ", " $ map prettyAtom atoms)
+  BAlias atom -> prettyAtom atom
+
+prettyAtom :: Atom -> String
+prettyAtom = \case
+  AVar u -> prettyU u
+  ATxt t -> show t
 
 prettyRule :: ARule -> [String]
 prettyRule (pat,rhs) =
   [printf "%s ->" (prettyAP pat)]
-  ++ tab (prettyA rhs)
+  ++ tab (prettyAnf rhs)
 
 tab :: [String] -> [String]
 tab xs = ["  "++x | x <-xs ]
 
 prettyAP :: APat -> String
 prettyAP = \case
-  APVar u -> prettyU u
-  APCon2 con u1 u2 -> printf "%s( %s, %s )" con (prettyU u1) (prettyU u2)
-
-prettyB :: Base -> String
-prettyB = \case
-  BNum n -> show n
-  BOp1 u1 -> printf "op1( %s )" (prettyU u1)
-  BOp2 u1 u2 -> printf "op2( %s, %s )" (prettyU u1) (prettyU u2)
-  BOp3 u1 u2 u3 -> printf "op3( %s, %s, %s )" (prettyU u1) (prettyU u2) (prettyU u3)
+  APAtom atom -> prettyAtom atom
+  APWild -> "_"
+  APNum n -> show n
+  APCon con xs -> printf "%s( %s )" con (intercalate ", " $ map prettyAtom xs)
 
 prettyU :: Unique -> String
 prettyU (Unique i) = printf "u%d" i
@@ -126,79 +203,148 @@ prettyU (Unique i) = printf "u%d" i
 -- convert
 
 convertStart :: Exp -> M Anf
-convertStart = convert Map.empty
+convertStart = convert Map.empty (pure AFail)
 
-convert :: Env -> Exp -> M Anf
-convert q = \case
-  ECases scrut arms -> do
-    conv q scrut \scrut -> do
-      arms <- sequence [ convArm q arm | arm <- arms ]
-      pure (ACases scrut arms AFail)
-  e0 -> do
-    conv q e0 \x -> do
-      pure (AReturn x)
+type Env = Map Name Atom
 
-convArm :: Env -> Arm -> M ARule
-convArm q (pat,rhs) = do
-  convP q pat \q apat -> do
-    rhs <- convert q rhs
-    pure (apat,rhs)
-
-convP :: Env -> Pat -> (Env -> APat -> M ARule) -> M ARule
-convP q pat k = case pat of
-  PVar name -> do
-    u <- FreshM
-    let q' = Map.insert name u q
-    k q' (APVar u)
-  PCon2 con p1 p2 -> do
-    convPu q p1 \q u1 -> do
-      convPu q p2 \q u2 -> do
-        k q (APCon2 con u1 u2)
-
-convPu :: Env -> Pat -> (Env -> Unique -> M ARule) -> M ARule
-convPu q pat k = do
-  convP q pat \q -> \case
-    APVar u -> k q u
-    pat -> do
-      u <- FreshM
-      (patOuter,res) <- k q u
-      pure (patOuter, ACases u [(pat,res)] AFail) -- TODO: use fail continuation
-
-conv :: Env -> Exp -> (Unique -> M Anf) -> M Anf
-conv q = \case
-  EVar x -> \k -> do
-    k (look q x)
-  ENum n -> \k -> do
-    naming (BNum n) k
-  EOp1 e1 -> \k -> do
-    conv q e1 \u1 -> do
-      naming (BOp1 u1) k
-  EOp2 e1 e2 -> \k -> do
-    conv q e1 \u1 -> do
-      conv q e2 \u2 -> do
-        naming (BOp2 u1 u2) k
-  EOp3 e1 e2 e3 -> \k -> do
-    conv q e1 \u1 -> do
-      conv q e2 \u2 -> do
-        conv q e3 \u3 -> do
-          naming (BOp3 u1 u2 u3) k
-  ELet name rhs body -> \k -> do
-    conv q rhs \uRhs -> do
-      conv (Map.insert name uRhs q) body k
-  ECases{} -> do
-    undefined -- TODO -- need a version of cases in Base?
-
-type Env = Map Name Unique
-
-look :: Env -> Name -> Unique
+look :: Env -> Name -> Atom
 look q x = do
   let err = error $ show ("look",x)
   maybe err id $ Map.lookup x q
 
-naming :: Base -> (Unique -> M Anf) -> M Anf
+convert :: Env -> M Anf -> Exp -> M Anf
+convert q fail = \case
+  ECases scrut arms -> do
+    convA q scrut \scrut -> do
+      convertArmsTop q scrut fail arms
+  ELam name body -> do
+    u <- FreshM
+    body <- convert (Map.insert name (AVar u) q) (pure AFail) body
+    pure (ALam u body)
+  e0 -> do
+    convB q e0 \b -> do
+      pure (AReturn b)
+
+convertArmsTop :: Env -> Atom -> M Anf -> [Arm] -> M Anf
+convertArmsTop q scrut fail arms = do
+  arms <- convArms q scrut fail arms
+--  fail <- fail
+--  pure (ACases scrut (arms++[(APWild,fail)]))
+  pure (ACases scrut arms)
+
+convArms :: Env -> Atom -> M Anf -> [Arm] -> M [ARule]
+convArms q scrut fail = \case
+  [] -> do
+    fail <- fail
+    pure [(APWild,fail)]
+  arm:arms -> do
+    case explode of
+      True -> do
+        let fail' = convertArmsTop q scrut fail arms
+        rule <- convArm q fail' arm
+        pure [rule]
+      False -> do
+        rule <- convArm q fail arm
+        rules <- convArms q scrut fail arms
+        pure (rule:rules)
+
+convB :: Env -> Exp -> (Base -> M Anf) -> M Anf
+convB q = \case
+  EVar x -> \k -> do
+    k (BAlias (look q x))
+  ENum n -> \k -> do
+    k (BNum n)
+  ETxt t -> \k -> do
+    k (BAlias (ATxt t))
+  EOp es -> \k -> do
+    convAs q es \xs -> do
+      k (BOp xs)
+  ELet name rhs body -> \k -> do
+    convA q rhs \rhs -> do
+      convB (Map.insert name rhs q) body k
+  e -> \k -> do
+    convA q e \x -> k (BAlias x)
+
+convA :: Env -> Exp -> (Atom -> M Anf) -> M Anf
+convA q = \case
+  EVar x -> \k -> do
+    k (look q x)
+  ENum n -> \k -> do
+    naming (BNum n) k -- numbers must be named
+  ETxt t -> \k -> do
+    k (ATxt t) -- but not text (just to see the difference!)
+  EOp es -> \k -> do
+    convAs q es \xs -> do
+      naming (BOp xs) k
+  ELet name rhs body -> \k -> do
+    convA q rhs \rhs -> do
+      convA (Map.insert name rhs q) body k
+  ELam{} -> do
+    undefined
+  ECases{} -> do
+    undefined -- TODO -- need name arb Anf
+
+convAs :: Env -> [Exp] -> ([Atom] -> M Anf) -> M Anf
+convAs q = \case
+  [] -> \k -> k []
+  e:es -> \k -> do
+    convA q e \x -> do
+      convAs q es \xs -> do
+        k (x:xs)
+
+convArm :: Env -> M Anf -> Arm -> M ARule
+convArm q fail = \case
+  (pat,Nothing,rhs) -> do
+    convPat q fail pat \q apat -> do
+      rhs <- convert q fail rhs
+      pure (apat,rhs)
+  (pat,Just guard,rhs) -> do
+    convPat q fail pat \q apat -> do
+      guardedRhs <- do
+        convA q guard \guard -> do
+          rhs <- convert q fail rhs
+          fail <- fail
+          pure (aIf guard (rhs,fail))
+      pure (apat,guardedRhs)
+
+convPat :: Env -> M Anf -> Pat -> (Env -> APat -> M ARule) -> M ARule
+convPat q fail = \case
+  PNum n -> \k -> do
+    k q (APNum n)
+  PCon con ps -> \k -> do
+    convPas q fail ps \q xs -> do
+      k q (APCon con xs)
+  PVar name Nothing -> \k -> do
+    atom <- AVar <$> FreshM
+    k (Map.insert name atom q) (APAtom atom)
+  PVar name (Just pat) -> \k -> do
+    convPa q fail pat \q atom -> do
+      k (Map.insert name atom q) (APAtom atom)
+
+convPa :: Env -> M Anf -> Pat -> (Env -> Atom -> M ARule) -> M ARule
+convPa q fail pat k = do
+  convPat q fail pat \q -> \case
+    APAtom atom -> k q atom -- optimization to avoid alias names
+    pat -> do
+      atom <- AVar <$> FreshM -- not (yet) bound to any name
+      (patOuter,res) <- k q atom
+      fail <- fail
+      let res' = ACases atom [(pat,res),(APWild,fail)]
+      --let res' = ACases atom [(pat,res)]
+      pure (patOuter, res')
+
+convPas :: Env -> M Anf -> [Pat] -> (Env -> [Atom] -> M ARule) -> M ARule
+convPas q fail = \case
+  [] -> \k -> k q []
+  p:ps -> \k -> do
+    convPa q fail p \q x -> do
+      convPas q fail ps \q xs -> do
+        k q (x:xs)
+
+naming :: Base -> (Atom -> M Anf) -> M Anf
 naming rhs k = do
   u <- FreshM
-  body <- k u
+  body <- k (AVar u)
   pure (ALet u rhs body)
 
 ----------------------------------------------------------------------
@@ -213,7 +359,7 @@ data M a where
   BindM :: M a -> (a -> M b) -> M b
   FreshM :: M Unique
 
-runM :: M a -> IO a
+runM :: M a -> IO a -- TODO: manage Env here too
 runM m0 = loop 1 m0 k0
   where
     k0 _ = pure
